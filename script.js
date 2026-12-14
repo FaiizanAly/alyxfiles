@@ -151,13 +151,90 @@ if (document.readyState === 'loading') {
    HOME / WORKSPACE VISIBILITY
    ============================================================ */
 
-function showHome() {
+function buildHomeUrl(keepHash) {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('tool');
+  if (!keepHash) url.hash = '';
+  return url.pathname + url.search + url.hash;
+}
+
+function buildToolUrl(toolId) {
+  const url = new URL(window.location.href);
+  url.searchParams.set('tool', toolId);
+  url.hash = '';
+  return url.pathname + url.search;
+}
+
+function showHome(options) {
+  const opts = options || {};
   document.getElementById('homePage').style.display = 'block';
   document.getElementById('toolWorkspace').style.display = 'none';
+  const wasInTool = currentTool !== null;
   currentTool = null;
   resetToolState();
   window.scrollTo({ top: 0, behavior: 'smooth' });
+
+  if (!opts.fromPopState && !opts.skipPush && wasInTool) {
+    const state = { view: 'home', tool: null, step: null };
+    if (opts.replace) {
+      history.replaceState(state, '', buildHomeUrl(opts.keepHash));
+    } else if (!history.state || history.state.view !== 'home') {
+      history.pushState(state, '', buildHomeUrl(opts.keepHash));
+    }
+  }
 }
+
+function goBack() {
+  const st = history.state;
+  if (st && st.view === 'tool') {
+    if (!st.isDirectEntry || st.step === 'loaded') {
+      history.back();
+      return;
+    }
+  }
+  showHome({ replace: false });
+}
+
+function pushToolStep(step) {
+  if (!currentTool) return;
+  const st = history.state;
+  if (st && st.view === 'tool' && st.tool === currentTool && st.step === step) return;
+  history.pushState(
+    { view: 'tool', tool: currentTool, step: step, isDirectEntry: !!(st && st.isDirectEntry) },
+    '',
+    buildToolUrl(currentTool)
+  );
+}
+
+window.addEventListener('popstate', function (event) {
+  const st = event.state;
+  if (st && st.view === 'tool' && st.tool) {
+    openTool(st.tool, { fromPopState: true });
+    return;
+  }
+  const urlTool = new URLSearchParams(window.location.search).get('tool');
+  if (urlTool && !st) {
+    openTool(urlTool, { fromPopState: true });
+    return;
+  }
+  showHome({ fromPopState: true });
+});
+
+function initAppNavigation() {
+  const urlTool = new URLSearchParams(window.location.search).get('tool');
+  if (urlTool) {
+    openTool(urlTool, { replace: true, isDirectEntry: true });
+  } else if (!history.state) {
+    history.replaceState({ view: 'home', tool: null, step: null }, '', window.location.href);
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initAppNavigation);
+} else {
+  initAppNavigation();
+}
+
 
 function showWorkspace(toolTitle, toolIconHTML) {
   document.getElementById('homePage').style.display = 'none';
@@ -196,7 +273,8 @@ function resetToolState() {
    relying on a variable that was only in the render function's scope.
    ============================================================ */
 
-function openTool(toolId) {
+function openTool(toolId, options) {
+  const opts = options || {};
   currentTool = toolId;
   resetToolState();
 
@@ -216,6 +294,7 @@ function openTool(toolId) {
     'convert-image':  { title: 'Convert Image',     accent: '#009688', accentBg: '#F0FFFD' },
     'enhance-image':  { title: 'Enhance Image',     accent: '#2196F3', accentBg: '#F0F7FF' },
     'scan-enhance':    { title: 'Scan Enhance',       accent: '#673AB7', accentBg: '#F5F0FF' },
+    'exif-cleaner':    { title: 'EXIF Metadata Cleaner', accent: '#E53935', accentBg: '#FFF5F5' },
     'merge-documents': { title: 'Merge Documents',   accent: '#6D4C41', accentBg: '#EFEBE9' },
     'privacy-check':   { title: 'PDF Privacy Check', accent: '#1565C0', accentBg: '#E3F2FD' },
     'word-to-pdf':     { title: 'Word → PDF',        accent: '#1E88E5', accentBg: '#E3F2FD' },
@@ -225,7 +304,19 @@ function openTool(toolId) {
   };
 
   const config = allTools[toolId];
-  if (!config) return;
+  if (!config) {
+    if (opts.isDirectEntry) showHome({ fromPopState: true });
+    return;
+  }
+  if (!opts.fromPopState) {
+    const st = history.state;
+    const newState = { view: 'tool', tool: toolId, step: 'upload', isDirectEntry: !!opts.isDirectEntry };
+    if (opts.replace) {
+      history.replaceState(newState, '', buildToolUrl(toolId));
+    } else if (!st || st.view !== 'tool' || st.tool !== toolId || st.step !== 'upload') {
+      history.pushState(newState, '', buildToolUrl(toolId));
+    }
+  }
 
   // *** KEY FIX: Save config into toolState so ALL process functions can access it ***
   toolState.config = config;
@@ -259,6 +350,7 @@ function openTool(toolId) {
     case 'convert-image':  renderConvertImage(body);  break;
     case 'enhance-image':  renderEnhanceImage(body);  break;
     case 'scan-enhance':   renderScanEnhance(body);   break;
+    case 'exif-cleaner':   renderExifCleaner(body);   break;
     case 'merge-documents': renderMergeDocuments(body); break;
     case 'privacy-check':   renderPrivacyCheck(body);   break;
     case 'word-to-pdf':     renderWordToPdf(body);      break;
@@ -682,7 +774,7 @@ function setupToolDropzone(dropId, inputId, fileType, multiple, onFiles) {
   // When the user selects files using the file picker
   input.addEventListener('change', function () {
     const files = validateToolFiles(Array.from(this.files), fileType, multiple);
-    if (files.length > 0) onFiles(files);
+    if (files.length > 0) { pushToolStep('loaded'); onFiles(files); }
     this.value = ''; // Reset so the same file can be re-selected
   });
 
@@ -709,7 +801,7 @@ function setupToolDropzone(dropId, inputId, fileType, multiple, onFiles) {
     event.preventDefault();
     dropZone.classList.remove('drag-over');
     const files = validateToolFiles(Array.from(event.dataTransfer.files), fileType, multiple);
-    if (files.length > 0) onFiles(files);
+    if (files.length > 0) { pushToolStep('loaded'); onFiles(files); }
   });
 }
 
@@ -6401,4 +6493,603 @@ async function processPdfToWord() {
   } finally {
     if (convertBtn) convertBtn.disabled = false;
   }
+}
+
+
+/* ============================================================
+   EXIF METADATA CLEANER
+   ============================================================ */
+
+let exifCleanerLibPromise = null;
+function loadExifCleanerLib() {
+  if (window.ExifMetadataCleaner) return Promise.resolve(window.ExifMetadataCleaner);
+  if (!exifCleanerLibPromise) {
+    exifCleanerLibPromise = new Promise(function (resolve, reject) {
+      const s = document.createElement('script');
+      s.src = './lib/exif-metadata-cleaner.js';
+      s.onload = function () {
+        if (window.ExifMetadataCleaner) resolve(window.ExifMetadataCleaner);
+        else reject(new Error('EXIF Metadata Cleaner library failed to initialize.'));
+      };
+      s.onerror = function () {
+        exifCleanerLibPromise = null;
+        reject(new Error('Could not load ./lib/exif-metadata-cleaner.js'));
+      };
+      document.head.appendChild(s);
+    });
+  }
+  return exifCleanerLibPromise;
+}
+
+function renderExifCleaner(container) {
+  const accent = toolState.config.accent;
+  container.innerHTML = `
+    <div class="exif-privacy-banner" role="note">
+      <strong>🔒 Privacy Guarantee:</strong> Your image is processed locally in your browser. It is not uploaded to an alyxfiles server for processing.
+      <div class="exif-privacy-subnote">
+        Metadata removal cannot guarantee that every possible tracking or identifying mechanism has been removed from every image or file format. Selective lossless editing is supported for JPEG, PNG, and WebP without re-encoding image pixel data.
+      </div>
+    </div>
+
+    <div class="tool-upload" id="exifDrop" tabindex="0" role="button" aria-label="Upload image for metadata inspection">
+      <span class="upload-label">🛡️ Select or Drop an Image</span>
+      <p>Drag &amp; drop a JPEG, PNG, or WebP image here</p>
+      <button type="button" class="exif-btn-sm" id="exifBrowseBtn" style="margin-top:10px;">Browse Image</button>
+      <input type="file" id="exifInput" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" />
+    </div>
+
+    <div id="exifFileInfo" style="display:none;"></div>
+    <div id="exifScanActions" style="display:none; margin-bottom:16px;">
+      <button type="button" class="btn-process" id="exifScanBtn" onclick="scanExifMetadata()" style="background:${accent};">
+        Scan Metadata
+      </button>
+    </div>
+
+    <div id="exifProvenanceSection" style="display:none;"></div>
+    <div id="exifMetadataSection" style="display:none;"></div>
+    <div id="exifSummarySection" style="display:none;"></div>
+    <div id="exifProcessActions" style="display:none;">
+      <button type="button" class="btn-process" id="exifRemoveBtn" disabled onclick="processExifRemoval()" style="background:${accent};">
+        Remove Selected Metadata
+      </button>
+    </div>
+    <div id="exifResult"></div>
+  `;
+
+  toolState.exifSelectedIds = new Set();
+  toolState.exifRevealedIds = new Set();
+  toolState.exifExpandedCats = new Set();
+  toolState.objectUrls = toolState.objectUrls || [];
+
+  const browseBtn = document.getElementById('exifBrowseBtn');
+  if (browseBtn) {
+    browseBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      const inp = document.getElementById('exifInput');
+      if (inp) inp.click();
+    });
+  }
+
+  setupToolDropzone('exifDrop', 'exifInput', 'image', false, async function (files) {
+    await handleExifFileSelected(files[0]);
+  });
+}
+
+async function handleExifFileSelected(file) {
+  const fileInfoEl = document.getElementById('exifFileInfo');
+  const scanActionsEl = document.getElementById('exifScanActions');
+  const provEl = document.getElementById('exifProvenanceSection');
+  if (provEl) {
+    provEl.style.display = 'none';
+    provEl.innerHTML = '';
+  }
+  const metaSectionEl = document.getElementById('exifMetadataSection');
+  const summaryEl = document.getElementById('exifSummarySection');
+  const processActionsEl = document.getElementById('exifProcessActions');
+  const resultEl = document.getElementById('exifResult');
+
+  metaSectionEl.style.display = 'none';
+  metaSectionEl.innerHTML = '';
+  summaryEl.style.display = 'none';
+  summaryEl.innerHTML = '';
+  processActionsEl.style.display = 'none';
+  resultEl.innerHTML = '';
+  processedBlob = null;
+
+  toolState.exifFile = file;
+  toolState.exifScan = null;
+  toolState.exifSelectedIds = new Set();
+  toolState.exifRevealedIds = new Set();
+  toolState.exifExpandedCats = new Set();
+
+  try {
+    const buffer = await readFileAsArrayBuffer(file);
+    toolState.exifBuffer = buffer;
+
+    const previewUrl = URL.createObjectURL(file);
+    toolState.objectUrls.push(previewUrl);
+
+    // Measure natural image dimensions in browser
+    const dims = await new Promise(function (resolve, reject) {
+      const img = new Image();
+      img.onload = function () { resolve({ w: img.naturalWidth, h: img.naturalHeight }); };
+      img.onerror = function () { reject(new Error('Could not decode image preview. The file may be malformed or unsupported.')); };
+      img.src = previewUrl;
+    });
+    toolState.exifDimensions = dims;
+
+    const extLabel = (file.type || file.name.split('.').pop() || 'Image').replace('image/', '').toUpperCase();
+
+    fileInfoEl.innerHTML = `
+      <div class="exif-file-card">
+        <img src="${previewUrl}" alt="Selected image preview" class="exif-file-thumb" />
+        <div class="exif-file-meta">
+          <div class="exif-file-name">${escapeHtml(file.name)}</div>
+          <div class="exif-file-specs">
+            <span class="exif-spec-pill">Dimensions: ${dims.w} × ${dims.h} px</span>
+            <span class="exif-spec-pill">Size: ${formatFileSize(file.size)}</span>
+            <span class="exif-spec-pill">Format: ${escapeHtml(extLabel)}</span>
+          </div>
+        </div>
+      </div>
+    `;
+    fileInfoEl.style.display = 'block';
+    scanActionsEl.style.display = 'block';
+  } catch (err) {
+    fileInfoEl.style.display = 'none';
+    scanActionsEl.style.display = 'none';
+    showError(resultEl, err.message || 'Could not load image.');
+  }
+}
+
+async function scanExifMetadata() {
+  if (!toolState.exifBuffer || !toolState.exifFile) return;
+  const metaSectionEl = document.getElementById('exifMetadataSection');
+  const resultEl = document.getElementById('exifResult');
+  resultEl.innerHTML = '';
+
+  try {
+    const cleaner = await loadExifCleanerLib();
+    const scan = cleaner.inspectMetadata(toolState.exifBuffer);
+    toolState.exifScan = scan;
+    toolState.exifSelectedIds = new Set();
+    toolState.exifRevealedIds = new Set();
+    // Expand first category by default if present
+    toolState.exifExpandedCats = new Set(scan.categories.length > 0 ? [scan.categories[0].id] : []);
+
+    renderExifProvenanceSection();
+    renderExifMetadataList();
+  } catch (err) {
+    const provEl = document.getElementById('exifProvenanceSection');
+    if (provEl) provEl.style.display = 'none';
+    metaSectionEl.style.display = 'none';
+    document.getElementById('exifSummarySection').style.display = 'none';
+    document.getElementById('exifProcessActions').style.display = 'none';
+    showError(resultEl, err.message || 'Failed to scan metadata.');
+  }
+}
+
+function renderExifMetadataList() {
+  const scan = toolState.exifScan;
+  const provEl = document.getElementById('exifProvenanceSection');
+  if (provEl) {
+    provEl.style.display = 'none';
+    provEl.innerHTML = '';
+  }
+  const metaSectionEl = document.getElementById('exifMetadataSection');
+  const summaryEl = document.getElementById('exifSummarySection');
+  const processActionsEl = document.getElementById('exifProcessActions');
+
+  if (!scan) return;
+
+  if (scan.fields.length === 0) {
+    metaSectionEl.innerHTML = `
+      <div class="exif-verify-card verified-ok">
+        <strong>✅ No removable metadata detected</strong>
+        <p style="margin:6px 0 0;font-size:13px;color:var(--text-secondary);">
+          This ${scan.format.toUpperCase()} image does not contain any detected EXIF, GPS, XMP, IPTC, or comment metadata.
+        </p>
+      </div>
+    `;
+    metaSectionEl.style.display = 'block';
+    summaryEl.style.display = 'none';
+    processActionsEl.style.display = 'none';
+    return;
+  }
+
+  let html = `
+    <div class="exif-toolbar">
+      <div class="exif-toolbar-actions">
+        <button type="button" class="exif-btn-sm" onclick="exifSelectAll()">Select All</button>
+        <button type="button" class="exif-btn-sm" onclick="exifDeselectAll()">Deselect All</button>
+        <button type="button" class="exif-btn-sm" onclick="exifClearSelection()">Clear Selection</button>
+      </div>
+      <div class="exif-selection-count" id="exifSelectionCount"></div>
+    </div>
+    <div class="exif-categories-list">
+  `;
+
+  for (const cat of scan.categories) {
+    const isExpanded = toolState.exifExpandedCats.has(cat.id);
+    const removableInCat = cat.fields.filter(function (f) { return f.removable; });
+    const selectedInCat = removableInCat.filter(function (f) { return toolState.exifSelectedIds.has(f.id); }).length;
+    const allSelected = selectedInCat === removableInCat.length && removableInCat.length > 0;
+    const someSelected = selectedInCat > 0 && selectedInCat < removableInCat.length;
+
+    html += `
+      <div class="exif-cat-card ${selectedInCat > 0 ? 'has-selected' : ''}">
+        <div class="exif-cat-header" onclick="toggleExifCategory('${cat.id}', event)">
+          <div class="exif-cat-left">
+            <input type="checkbox" class="exif-cat-checkbox"
+              data-cat="${cat.id}"
+              ${allSelected ? 'checked' : ''}
+              ${removableInCat.length === 0 ? 'disabled title="Protected provenance metadata cannot be removed"' : ''}
+              aria-label="Select all fields in ${escapeHtml(cat.label)}"
+              onclick="event.stopPropagation(); toggleExifCategorySelect('${cat.id}', this.checked);" />
+            <span>${cat.icon}</span>
+            <span class="exif-cat-title">${escapeHtml(cat.label)}</span>
+            <span class="exif-cat-badge">${selectedInCat}/${cat.fields.length} selected</span>
+          </div>
+          <button type="button" class="exif-cat-toggle" aria-expanded="${isExpanded}">
+            ${isExpanded ? 'Hide ▲' : 'Inspect ▼'}
+          </button>
+        </div>
+    `;
+
+    if (isExpanded) {
+      html += '<div class="exif-fields-list">';
+      for (const field of cat.fields) {
+        const checked = toolState.exifSelectedIds.has(field.id);
+        const revealed = toolState.exifRevealedIds.has(field.id);
+        const isMasked = field.sensitive && !revealed;
+        const displayVal = isMasked ? '••••••••••••' : field.value;
+        const safeId = encodeURIComponent(field.id);
+
+        html += `
+          <div class="exif-field-row">
+            <label class="exif-field-label">
+              <input type="checkbox" class="exif-field-checkbox"
+                ${checked ? 'checked' : ''}
+                ${!field.removable ? 'disabled title="Provenance and AI-origin declarations are preserved for transparency"' : ''}
+                onchange="toggleExifField('${safeId}', this.checked)" />
+              <span>
+                <span class="exif-field-name">${escapeHtml(field.name)}</span>
+                <span class="exif-field-source">(${escapeHtml(field.source)})</span>
+                ${field.provenanceProtected ? '<span class="exif-protected-tag">Provenance Preserved</span>' : ''}
+              </span>
+            </label>
+            <div class="exif-field-value-wrap">
+              <span class="exif-field-value ${isMasked ? 'masked' : ''}">${escapeHtml(displayVal)}</span>
+              ${field.sensitive ? `
+                <button type="button" class="exif-reveal-btn" onclick="toggleExifReveal('${safeId}')">
+                  ${revealed ? 'Hide' : 'Reveal'}
+                </button>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }
+      html += '</div>';
+    }
+
+    html += '</div>';
+
+    // Handle indeterminate checkbox state after DOM insert
+    if (someSelected) {
+      setTimeout(function () {
+        const cb = document.querySelector(`.exif-cat-checkbox[data-cat="${cat.id}"]`);
+        if (cb) cb.indeterminate = true;
+      }, 0);
+    }
+  }
+
+  html += '</div>';
+  metaSectionEl.innerHTML = html;
+  metaSectionEl.style.display = 'block';
+  processActionsEl.style.display = 'block';
+  updateExifSelectionSummary();
+}
+
+function toggleExifCategory(catId, event) {
+  if (event && event.target && event.target.tagName === 'INPUT') return;
+  if (toolState.exifExpandedCats.has(catId)) toolState.exifExpandedCats.delete(catId);
+  else toolState.exifExpandedCats.add(catId);
+  renderExifMetadataList();
+}
+
+function toggleExifCategorySelect(catId, checked) {
+  if (!toolState.exifScan) return;
+  const cat = toolState.exifScan.categories.find(function (c) { return c.id === catId; });
+  if (!cat) return;
+  for (const f of cat.fields) {
+    if (!f.removable) continue;
+    if (checked) toolState.exifSelectedIds.add(f.id);
+    else toolState.exifSelectedIds.delete(f.id);
+  }
+  renderExifMetadataList();
+}
+
+function toggleExifField(encodedId, checked) {
+  const id = decodeURIComponent(encodedId);
+  if (checked) toolState.exifSelectedIds.add(id);
+  else toolState.exifSelectedIds.delete(id);
+  renderExifMetadataList();
+}
+
+function toggleExifReveal(encodedId) {
+  const id = decodeURIComponent(encodedId);
+  if (toolState.exifRevealedIds.has(id)) toolState.exifRevealedIds.delete(id);
+  else toolState.exifRevealedIds.add(id);
+  renderExifMetadataList();
+}
+
+function exifSelectAll() {
+  if (!toolState.exifScan) return;
+  for (const f of toolState.exifScan.fields) {
+    if (f.removable) toolState.exifSelectedIds.add(f.id);
+  }
+  renderExifMetadataList();
+}
+
+function exifDeselectAll() {
+  toolState.exifSelectedIds.clear();
+  renderExifMetadataList();
+}
+
+function exifClearSelection() {
+  toolState.exifSelectedIds.clear();
+  renderExifMetadataList();
+}
+
+function updateExifSelectionSummary() {
+  const scan = toolState.exifScan;
+  const file = toolState.exifFile;
+  const countEl = document.getElementById('exifSelectionCount');
+  const summaryEl = document.getElementById('exifSummarySection');
+  const removeBtn = document.getElementById('exifRemoveBtn');
+  if (!scan || !file) return;
+
+  const selectedCount = toolState.exifSelectedIds.size;
+  const selectedCats = scan.categories.filter(function (c) {
+    return c.fields.some(function (f) { return toolState.exifSelectedIds.has(f.id); });
+  });
+
+  if (countEl) {
+    countEl.textContent = `${selectedCount} field(s) across ${selectedCats.length} categor${selectedCats.length === 1 ? 'y' : 'ies'} selected`;
+  }
+  if (removeBtn) {
+    removeBtn.disabled = selectedCount === 0;
+  }
+
+  if (selectedCount === 0) {
+    summaryEl.style.display = 'none';
+    summaryEl.innerHTML = '';
+    return;
+  }
+
+  const catNames = selectedCats.map(function (c) { return c.label; }).join(', ');
+  summaryEl.innerHTML = `
+    <div class="exif-summary-box">
+      <div class="exif-summary-title">Removal Summary (Lossless Binary Edit)</div>
+      <div class="exif-summary-grid">
+        <div><strong>File:</strong> ${escapeHtml(file.name)}</div>
+        <div><strong>Selected Categories:</strong> ${escapeHtml(catNames)}</div>
+        <div><strong>Fields to Remove:</strong> ${selectedCount} of ${scan.fields.length}</div>
+        <div><strong>Expected Format:</strong> ${scan.format.toUpperCase()} (Original quality preserved)</div>
+      </div>
+    </div>
+  `;
+  summaryEl.style.display = 'block';
+}
+
+async function processExifRemoval() {
+  if (!toolState.exifBuffer || !toolState.exifFile || toolState.exifSelectedIds.size === 0) return;
+  const resultEl = document.getElementById('exifResult');
+  const removeBtn = document.getElementById('exifRemoveBtn');
+  if (removeBtn) removeBtn.disabled = true;
+
+  resultEl.innerHTML = createLoadingHTML('Removing selected metadata and verifying output...');
+
+  try {
+    const cleaner = await loadExifCleanerLib();
+    const res = cleaner.removeMetadata(toolState.exifBuffer, Array.from(toolState.exifSelectedIds));
+    const v = res.verification;
+
+    if (!v.verified) {
+      resultEl.innerHTML = `
+        <div class="exif-verify-card verified-warn">
+          <strong>⚠️ Verification Failed — Output Not Released</strong>
+          <p style="margin:6px 0 0;font-size:13px;color:var(--text-secondary);">
+            Post-processing verification detected an issue:
+            ${v.failedToRemove.length > 0 ? `${v.failedToRemove.length} selected field(s) remained. ` : ''}
+            ${v.unexpectedlyRemoved.length > 0 ? `${v.unexpectedlyRemoved.length} unselected field(s) were affected. ` : ''}
+            ${!v.dimensionsUnchanged ? 'Image dimensions changed unexpectedly. ' : ''}
+            ${!v.formatPreserved ? 'Image format changed unexpectedly. ' : ''}
+          </p>
+        </div>
+      `;
+      if (removeBtn) removeBtn.disabled = false;
+      return;
+    }
+
+    const cleanedBlob = new Blob([res.cleanedBytes], { type: res.mimeType });
+    processedBlob = cleanedBlob;
+
+    const cleanedUrl = URL.createObjectURL(cleanedBlob);
+    toolState.objectUrls.push(cleanedUrl);
+
+    // Verify cleaned image can actually be decoded by the browser
+    const decodedDims = await new Promise(function (resolve, reject) {
+      const img = new Image();
+      img.onload = function () { resolve({ w: img.naturalWidth, h: img.naturalHeight }); };
+      img.onerror = function () { reject(new Error('Cleaned image failed browser decode verification.')); };
+      img.src = cleanedUrl;
+    });
+
+    const baseName = getBaseName(toolState.exifFile.name);
+    const ext = res.format === 'jpeg' ? 'jpg' : res.format;
+    const outFilename = `${baseName}_cleaned.${ext}`;
+
+    const removedListHtml = v.removedFields.map(function (f) {
+      return `<li>${escapeHtml(f.name)} (${escapeHtml(f.source)})</li>`;
+    }).join('');
+
+    const preservedCount = v.preservedFields.length;
+
+    resultEl.innerHTML = `
+      <div class="result-area">
+        <div class="result-success-icon">✅</div>
+        <h2 class="result-title">Metadata Cleaned &amp; Verified</h2>
+        <img src="${cleanedUrl}" alt="Cleaned image preview" style="max-width:100%;max-height:220px;object-fit:contain;border-radius:8px;border:1px solid var(--border-color);margin:10px auto;display:block;" />
+        <div class="result-stats">
+          <div class="result-stat">
+            <div class="result-stat-label">Original Size</div>
+            <div class="result-stat-value">${formatFileSize(toolState.exifFile.size)}</div>
+          </div>
+          <div class="result-stat">
+            <div class="result-stat-label">Cleaned Size</div>
+            <div class="result-stat-value saved">${formatFileSize(cleanedBlob.size)}</div>
+          </div>
+          <div class="result-stat">
+            <div class="result-stat-label">Dimensions</div>
+            <div class="result-stat-value">${decodedDims.w} × ${decodedDims.h}</div>
+          </div>
+          <div class="result-stat">
+            <div class="result-stat-label">Removed / Kept</div>
+            <div class="result-stat-value">${v.removedFields.length} / ${preservedCount}</div>
+          </div>
+        </div>
+        <button class="btn-download" onclick="handleDownload('${escapeHtml(outFilename)}')" style="background:${toolState.config.accent};">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          Download Cleaned Image
+        </button>
+      </div>
+
+      <div class="exif-verify-card verified-ok">
+        <strong>🔍 Post-Processing Verification Passed</strong>
+        <ul class="exif-verify-list">
+          <li>All ${v.removedFields.length} selected field(s) confirmed removed on re-scan.</li>
+          <li>${preservedCount} unselected metadata field(s) confirmed preserved intact.</li>
+          <li>Format (${res.format.toUpperCase()}) and dimensions (${decodedDims.w} × ${decodedDims.h}) unchanged; no pixel re-encoding performed.</li>
+        </ul>
+        <details style="margin-top:10px;font-size:12.5px;">
+          <summary style="cursor:pointer;font-weight:600;color:var(--text-primary);">View removed fields (${v.removedFields.length})</summary>
+          <ul class="exif-verify-list">${removedListHtml}</ul>
+        </details>
+      </div>
+    `;
+  } catch (err) {
+    resultEl.innerHTML = '';
+    showError(resultEl, err.message || 'Metadata removal failed.');
+  } finally {
+    if (removeBtn) removeBtn.disabled = toolState.exifSelectedIds.size === 0;
+  }
+}
+
+
+function renderExifProvenanceSection() {
+  const provEl = document.getElementById('exifProvenanceSection');
+  const scan = toolState.exifScan;
+  if (!provEl || !scan || !scan.provenanceReport) return;
+
+  const r = scan.provenanceReport;
+  let badgeClass = 'none';
+  let badgeText = 'No AI Metadata Found';
+  if (r.aiStatus === 'explicit_ai') {
+    badgeClass = 'ai';
+    badgeText = 'AI-Generated Metadata Detected';
+  } else if (r.aiStatus === 'ai_assisted') {
+    badgeClass = 'ai';
+    badgeText = 'AI-Assisted Metadata Detected';
+  } else if (r.c2pa.present) {
+    badgeClass = 'c2pa';
+    badgeText = 'Content Credentials (C2PA) Present';
+  }
+
+  const aiText = r.aiIndicators.length > 0
+    ? `${r.aiIndicators.length} explicit indicator(s) found`
+    : 'None detected (not proof of non-AI origin)';
+
+  const c2paText = r.c2pa.present
+    ? `Detected in ${r.c2pa.container} (signature not verified offline)`
+    : 'Not found';
+
+  const swText = r.editingSoftware.length > 0
+    ? r.editingSoftware.map(function (s) { return s.value; }).join(', ')
+    : 'None detected';
+
+  const histText = r.provenanceHistory.length > 0
+    ? `${r.provenanceHistory.length} provenance item(s) available`
+    : 'None detected';
+
+  let detailsHtml = '';
+  if (r.aiIndicators.length > 0) {
+    detailsHtml += `
+      <details class="exif-prov-details" open>
+        <summary>AI-Related Indicators (${r.aiIndicators.length})</summary>
+        <ul class="exif-verify-list">
+          ${r.aiIndicators.map(function (ind) {
+            return `<li><strong>${escapeHtml(ind.kind)}</strong> (${escapeHtml(ind.source)} — ${escapeHtml(ind.field)}): ${escapeHtml(ind.value)}</li>`;
+          }).join('')}
+        </ul>
+      </details>
+    `;
+  }
+  if (r.provenanceHistory.length > 0) {
+    detailsHtml += `
+      <details class="exif-prov-details">
+        <summary>Provenance &amp; Content Credentials Details (${r.provenanceHistory.length})</summary>
+        <ul class="exif-verify-list">
+          ${r.provenanceHistory.map(function (h) {
+            return `<li><strong>${escapeHtml(h.source)}:</strong> ${escapeHtml(h.detail)}</li>`;
+          }).join('')}
+        </ul>
+      </details>
+    `;
+  }
+  if (r.unverifiedNotes.length > 0) {
+    detailsHtml += `
+      <details class="exif-prov-details">
+        <summary>Information That Could Not Be Verified (${r.unverifiedNotes.length})</summary>
+        <ul class="exif-verify-list">
+          ${r.unverifiedNotes.map(function (n) { return `<li>${escapeHtml(n)}</li>`; }).join('')}
+        </ul>
+      </details>
+    `;
+  }
+
+  provEl.innerHTML = `
+    <div class="exif-provenance-card">
+      <div class="exif-provenance-header">
+        <span class="exif-provenance-title">🔍 AI &amp; Content Provenance Information</span>
+        <span class="exif-prov-badge ${badgeClass}">${escapeHtml(badgeText)}</span>
+      </div>
+      <p class="exif-prov-summary">${escapeHtml(r.aiSummary)}</p>
+      <div class="exif-prov-grid">
+        <div class="exif-prov-item">
+          <div class="exif-prov-item-label">AI-Related Metadata</div>
+          <div class="exif-prov-item-val">${escapeHtml(aiText)}</div>
+        </div>
+        <div class="exif-prov-item">
+          <div class="exif-prov-item-label">Content Credentials / C2PA</div>
+          <div class="exif-prov-item-val">${escapeHtml(c2paText)}</div>
+        </div>
+        <div class="exif-prov-item">
+          <div class="exif-prov-item-label">Editing Software Detected</div>
+          <div class="exif-prov-item-val">${escapeHtml(swText)}</div>
+        </div>
+        <div class="exif-prov-item">
+          <div class="exif-prov-item-label">Provenance History</div>
+          <div class="exif-prov-item-val">${escapeHtml(histText)}</div>
+        </div>
+      </div>
+      ${detailsHtml}
+    </div>
+  `;
+  provEl.style.display = 'block';
 }

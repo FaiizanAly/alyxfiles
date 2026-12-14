@@ -1,6 +1,6 @@
 # ✨ alyxfiles
 
-🌐 **[Open alyxfiles — Live Website](https://alyxfiles.vercel.app/)**
+[![Open Live Website](https://img.shields.io/badge/🚀_OPEN_LIVE_WEBSITE-alyxfiles.vercel.app-E53935?style=for-the-badge)](https://alyxfiles.vercel.app/)
 
 > *Your files. Your browser. Your privacy.*
 
@@ -21,7 +21,7 @@ alyxfiles is a modern, fast, and privacy-focused collection of everyday PDF and 
 - ⚡ **Instant & Lightweight** — No sign-ups, no software installation, and no waiting queues.
 - 📲 **Installable Progressive Web App (PWA)** — Install directly onto your desktop or mobile home screen and use cached tools even without an internet connection.
 - 🚀 **Batch Processing** — Compress, resize, or convert multiple files in a single pass with ZIP downloads.
-- 📱 **Works Everywhere** — Responsive design that looks and feels great on desktop, tablet, and mobile.
+- 📱 **Works Everywhere** — Responsive design with native browser Back/Forward navigation support across desktop, tablet, and mobile.
 - 🎨 **Minimal & Clean** — An Apple-inspired, distraction-free interface built for speed and clarity.
 
 ---
@@ -79,6 +79,9 @@ Whether you need to combine reports, convert documents, optimize photos in bulk,
 - 🔄 **Convert Image** — Switch between JPG, PNG, and modern WebP formats in seconds.
 - ✨ **Enhance Image** — Fine-tune brightness, contrast, saturation, and sharpness with live visual controls.
 - 📄 **Scan Enhance** — Clean up photographed documents and receipts by boosting text contrast and clarity.
+- 🛡️ **EXIF Metadata Cleaner & AI Provenance Inspector** — Inspect and selectively remove image metadata (GPS, camera, dates, software, author/copyright, descriptions, embedded thumbnails, XMP, IPTC) from JPEG, PNG, and WebP without re-encoding pixel data.
+  - **AI & Content Provenance Information**: Inspects supported EXIF, XMP, IPTC (`DigitalSourceType`), generative AI parameters, and C2PA/JUMBF Content Credentials where present, distinguishing explicit AI declarations from general editing software while preserving provenance metadata.
+  - *Transparency Note:* Detection depends on the metadata and provenance information actually present in the file and local browser inspection; absence of AI-related metadata does not mean an image is not AI-generated.
 
 ---
 
@@ -183,7 +186,8 @@ alyxfiles/
 │   ├── mammoth.browser.min.js# Client-side DOCX to HTML conversion
 │   ├── docx.umd.min.js      # Client-side DOCX file generator
 │   ├── jspdf.umd.min.js     # Client-side PDF document generator
-│   └── html2canvas.min.js   # Client-side DOM to canvas renderer
+│   ├── html2canvas.min.js   # Client-side DOM to canvas renderer
+│   └── exif-metadata-cleaner.js # Client-side binary EXIF/XMP/IPTC/C2PA inspector & cleaner
 └── README.md                # Project documentation
 ```
 
@@ -215,12 +219,14 @@ http://localhost:8080
 - **docx.js** (`lib/docx.umd.min.js`) — Generates native Microsoft Word (`.docx`) files from extracted text in PDF to Word.
 - **jsPDF** (`lib/jspdf.umd.min.js`) & **html2canvas** (`lib/html2canvas.min.js`) — Renders formatted HTML into multi-page A4 PDFs for Word to PDF conversion.
 - **HTML5 Canvas API** — Browser-native image processing engine used for resizing, cropping, compression, color enhancement, scan clarity, batch operations, and format conversions (JPG/PNG/WebP).
+- **EXIF Metadata Cleaner Engine** (`lib/exif-metadata-cleaner.js`) — Zero-dependency binary parser and selective editor for JPEG, PNG, and WebP metadata (EXIF/TIFF, XMP, IPTC-IIM, PNG chunks) plus local C2PA/JUMBF and AI provenance inspection without re-encoding pixel data.
 
 ### 🧪 Implementation Notes
 
 - **Dynamic On-Demand Loading**: Heavy libraries in `lib/` are loaded asynchronously via Promises only when the corresponding tool is opened, keeping initial page load fast and lightweight.
 - **In-Memory Operations**: File transformations use browser `ArrayBuffer`, `Blob`, and `Canvas` data structures, ensuring no files persist on disk or are transferred to remote backends.
 - **Service Worker Caching**: The Service Worker caches application assets on install (`CACHE_ASSETS`), serves cached files offline, and uses network-first for navigation with fallback to `offline.html`. User files and generated blobs are strictly excluded from Cache Storage.
+- **History API Navigation**: Uses `history.pushState()`, `history.replaceState()`, `popstate` handling, and `?tool=` URL routing so browser Back/Forward, mobile Back gestures, direct tool URLs, and the in-app Back button stay synchronized.
 - **Encrypted Files**: Password-protected PDFs cannot be read or processed client-side without credentials, and return an informative error.
 - **Browser Memory Limits**: Because processing runs inside browser memory, batch performance depends on the client machine's available RAM and browser limits. Sequential execution queues prevent UI freezing.
 

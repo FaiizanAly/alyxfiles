@@ -1,6 +1,6 @@
 // alyxfiles Service Worker
 // Cache name — bump version to force cache update
-const CACHE_NAME = 'alyxfiles-v2';
+const CACHE_NAME = 'alyxfiles-v3';
 
 // Static assets to cache on install
 const CACHE_ASSETS = [
@@ -23,7 +23,8 @@ const CACHE_ASSETS = [
   './lib/mammoth.browser.min.js',
   './lib/docx.umd.min.js',
   './lib/jspdf.umd.min.js',
-  './lib/html2canvas.min.js'
+  './lib/html2canvas.min.js',
+  './lib/exif-metadata-cleaner.js'
 ];
 
 // ── Install: pre-cache all static assets ────────────────────────────────

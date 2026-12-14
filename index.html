@@ -33,9 +33,9 @@
       <!-- Desktop links -->
       <div class="nav-links" id="navLinks">
         <button type="button" class="nav-link" id="navCreatorBtn" onclick="openCreatorModal(); closeMenu();" aria-haspopup="dialog" aria-controls="creatorModalBackdrop">Creator</button>
-        <a href="#tools-section" class="nav-link" onclick="closeMenu()">Tools</a>
-        <a href="#batch-section" class="nav-link" onclick="closeMenu()">Batch</a>
-        <a href="#privacy-section" class="nav-link" onclick="closeMenu()">Privacy</a>
+        <a href="#tools-section" class="nav-link" onclick="if (currentTool) showHome(); closeMenu()">Tools</a>
+        <a href="#batch-section" class="nav-link" onclick="if (currentTool) showHome(); closeMenu()">Batch</a>
+        <a href="#privacy-section" class="nav-link" onclick="if (currentTool) showHome(); closeMenu()">Privacy</a>
         <button type="button" class="nav-link" id="pwaInstallBtn" style="display:none;" onclick="pwaInstallApp()">Install App</button>
       </div>
 
@@ -361,6 +361,19 @@
           <button class="btn-open-tool" onclick="openTool('scan-enhance')">Open Tool</button>
         </div>
 
+        <div class="tool-card" data-tool="exif-cleaner" data-color="red">
+          <div class="tool-icon-wrap" style="--accent:#E53935; --accent-bg:#FFF5F5;">
+            <svg class="tool-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <path d="M9 12l2 2 4-4" />
+            </svg>
+          </div>
+          <h3 class="tool-name">EXIF Metadata Cleaner</h3>
+          <p class="tool-desc">Inspect and selectively remove image metadata while keeping the information you want.</p>
+          <button class="btn-open-tool" onclick="openTool('exif-cleaner')">Open Tool</button>
+        </div>
+
       </div>
     </section>
 
@@ -416,7 +429,7 @@
 
     <!-- Tool Header -->
     <div class="workspace-header">
-      <button class="btn-back" onclick="showHome()" aria-label="Back to home">
+      <button class="btn-back" onclick="goBack()" aria-label="Back to previous view">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <polyline points="15 18 9 12 15 6" />
